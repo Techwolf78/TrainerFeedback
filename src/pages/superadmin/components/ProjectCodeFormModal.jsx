@@ -37,7 +37,7 @@ const YEARS = [
   { value: '3', label: '3rd Year' },
   { value: '4', label: '4th Year' },
 ];
-const TRAINING_TYPES = ['OT', 'TP'];
+const TRAINING_TYPES = ['OT', 'TP', 'SAP'];
 const PASSING_YEARS = (() => {
   const years = [];
   const currentYear = new Date().getFullYear();
