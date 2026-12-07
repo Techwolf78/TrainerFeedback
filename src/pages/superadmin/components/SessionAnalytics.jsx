@@ -103,6 +103,10 @@ const SessionAnalytics = ({ session, onBack, initialTrainer = null }) => {
   const [futureLimit, setFutureLimit] = useState(25);
   const [liveResponses, setLiveResponses] = useState([]);
   const [trendViewMode, setTrendViewMode] = useState("area"); // 'area' | 'bar'
+  // State for hovered bar in Rating Distribution chart
+  const [hoveredBarRating, setHoveredBarRating] = useState(null);
+  // State for hovered slice in Rating Breakdown Donut chart
+  const [hoveredDonutRating, setHoveredDonutRating] = useState(null);
 
   const fetchLiveStats = async (showToast = false) => {
     try {
@@ -883,15 +887,8 @@ const SessionAnalytics = ({ session, onBack, initialTrainer = null }) => {
     },
   );
 
-  // State for hovered bar in Rating Distribution chart
-  const [hoveredBarRating, setHoveredBarRating] = useState(null);
-  // State for hovered slice in Rating Breakdown Donut chart
-  const [hoveredDonutRating, setHoveredDonutRating] = useState(null);
-
   // Maximum value for domain scaling with label clearance
-  const maxRatingCount = useMemo(() => {
-    return Math.max(...ratingDataAll.map((d) => d.value || 0), 1);
-  }, [ratingDataAll]);
+  const maxRatingCount = Math.max(...ratingDataAll.map((d) => d.value || 0), 1);
 
   // Filtered data for pie chart (exclude zeros)
   const ratingDataFiltered = ratingDataAll.filter((item) => item.value > 0);
