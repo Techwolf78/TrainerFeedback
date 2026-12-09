@@ -23,6 +23,11 @@ import {
   Clock,
   Sparkles,
   Search,
+  AlertCircle,
+  ThumbsUp,
+  Lightbulb,
+  Rocket,
+  HeartHandshake,
 } from "lucide-react";
 import {
   Tooltip,
@@ -72,6 +77,8 @@ import { getAllSessions } from "@/services/superadmin/sessionService";
 import { getAllTrainers } from "@/services/superadmin/trainerService";
 import { getAcademicConfig } from "@/services/superadmin/academicService";
 import { getResponseTrendData, getResponses, compileSessionStatsFromResponses, getSessionStats, processQualitativeComments, isValidTopicOrInterest } from "@/services/superadmin/responseService";
+import { getSessionTrainingHours, sumTrainingHours } from "@/lib/trainingHours";
+import useSessionResponseDays from "@/hooks/useSessionResponseDays";
 
 // Helper function to get a color from red (0) to yellow (2.5) to green (5)
 const getDynamicColor = (rating) => {
@@ -93,6 +100,21 @@ const DOMAIN_COLORS = [
   "hsl(350, 80%, 65%)", // Coral
   "hsl(190, 85%, 50%)", // Cyan
 ];
+
+// Normalise Firestore Timestamp / ISO string / Date into a Date (or null)
+const toDateObj = (value) => {
+  let d = null;
+  if (value?.toDate) d = value.toDate();
+  else if (typeof value === "string" || typeof value === "number") d = new Date(value);
+  else if (value instanceof Date) d = value;
+  return d && !isNaN(d.getTime()) ? d : null;
+};
+
+const formatHour = (h) => {
+  const suffix = h < 12 ? "AM" : "PM";
+  const hr = h % 12 === 0 ? 12 : h % 12;
+  return `${hr} ${suffix}`;
+};
 
 const blankSegmentStats = {
   totalResponses: 0,
@@ -139,6 +161,24 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
   const handleSearchChange = (field, value) => {
     setSearchQueries((prev) => ({ ...prev, [field]: value }));
   };
+
+  // Student Sentiment: expand/collapse + display preferences (shared with superadmin dashboard)
+  const [expandedSections, setExpandedSections] = useState({});
+  const [showSessionId, setShowSessionId] = useState(
+    () => localStorage.getItem("superadmin_settings_show_session_id") === "true"
+  );
+  const [showTrainerName, setShowTrainerName] = useState(
+    () => localStorage.getItem("superadmin_settings_show_trainer_name") === "true"
+  );
+
+  useEffect(() => {
+    const handleStorageChange = () => {
+      setShowSessionId(localStorage.getItem("superadmin_settings_show_session_id") === "true");
+      setShowTrainerName(localStorage.getItem("superadmin_settings_show_trainer_name") === "true");
+    };
+    window.addEventListener("storage", handleStorageChange);
+    return () => window.removeEventListener("storage", handleStorageChange);
+  }, []);
 
   // Load Data
   useEffect(() => {
@@ -210,10 +250,11 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
   };
 
   const getDateRange = (range, customStart, customEnd) => {
-    if (range === "custom" && customStart && customEnd) {
+    if (range === "custom" && customStart) {
       const startDate = new Date(customStart);
       startDate.setHours(0, 0, 0, 0);
-      const endDate = new Date(customEnd);
+      // A single picked day (no end yet) is treated as that whole day
+      const endDate = new Date(customEnd || customStart);
       endDate.setHours(23, 59, 59, 999);
       return { startDate, endDate };
     }
@@ -352,6 +393,9 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
     });
   }, [sessions, filters]);
 
+  // Distinct response days per session (training hours fallback for unset/low durations)
+  const responseDays = useSessionResponseDays(filteredSessions, filteredResponses);
+
   // Aggregate stats from filtered sessions
   const aggregatedStats = useMemo(() => {
     if (filteredSessions.length === 0) {
@@ -413,7 +457,7 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
         totalSessions: filteredSessions.length,
         totalResponses: compiledStats.totalResponses || 0,
         totalRatingsCount: Object.values(compiledStats.ratingDistribution || {}).reduce((a, b) => a + b, 0),
-        totalHours: (Number(filteredSessions.reduce((sum, s) => sum + (Number(s.sessionDuration) || 60), 0)) || 0) / 60,
+        totalHours: sumTrainingHours(filteredSessions, responseDays),
         avgRating: (compiledStats.avgRating || 0).toFixed(2),
         ratingDistribution: compiledStats.ratingDistribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
         categoryAverages,
@@ -439,7 +483,7 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
         totalSessions: filteredSessions.length,
         totalResponses: 0,
         totalRatingsCount: 0,
-        totalHours: (Number(filteredSessions.reduce((sum, s) => sum + (Number(s.sessionDuration) || 60), 0)) || 0) / 60,
+        totalHours: sumTrainingHours(filteredSessions, responseDays),
         avgRating: "0.00",
         ratingDistribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
         categoryAverages: {},
@@ -492,7 +536,7 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
 
       const sessionCount = statsToUse.totalResponses || 0;
       stats.totalResponses += sessionCount;
-      stats.totalHours += (Number(session.sessionDuration) || 60) / 60;
+      stats.totalHours += getSessionTrainingHours(session, responseDays);
 
       // Use rating distribution if present
       if (statsToUse.ratingDistribution) {
@@ -557,7 +601,7 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
       qualitative: { high: [], low: [], future: [] },
       topicsLearned,
     };
-  }, [filteredSessions, filteredResponses, filters.dateRange]);
+  }, [filteredSessions, filteredResponses, filters.dateRange, responseDays]);
 
   // Load and filter responses by submission date
   useEffect(() => {
@@ -831,242 +875,147 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
     }
 
     let totalResponses = 0;
-    const chartData = Object.entries(domainMap).map(([name, data]) => {
-      totalResponses += data.responses;
-      return {
-        name,
-        responses: data.responses,
-        avgRating:
-          data.ratingsCount > 0
-            ? parseFloat((data.ratingSum / data.ratingsCount).toFixed(2))
-            : 0,
-        totalRatings: data.ratingsCount,
-      };
-    });
+    const chartData = Object.entries(domainMap)
+      .map(([name, data]) => {
+        totalResponses += data.responses;
+        return {
+          name,
+          responses: data.responses,
+          avgRating:
+            data.ratingsCount > 0
+              ? parseFloat((data.ratingSum / data.ratingsCount).toFixed(2))
+              : 0,
+          totalRatings: data.ratingsCount,
+        };
+      })
+      .sort((a, b) => b.responses - a.responses);
 
     return { chartData, totalResponses };
   }, [filteredSessions, filteredResponses]);
 
-  const ratingDistributionData = useMemo(() => {
-    const distribution = aggregatedStats.ratingDistribution || {
-      1: 0,
-      2: 0,
-      3: 0,
-      4: 0,
-      5: 0,
-    };
-    return Object.entries(distribution).map(([rating, count]) => ({
-      rating: `${rating} Star`,
-      count: count || 0,
-    }));
-  }, [aggregatedStats]);
-
-  const topTrainers = useMemo(() => {
-    const trainerStats = {};
-
-    const hasActiveFilters = 
-      filters.trainerId !== "all" ||
-      filters.course !== "all" ||
-      filters.department !== "all" ||
-      filters.year !== "all" ||
-      filters.batch !== "all" ||
-      filters.dateRange !== "all";
-
-    // Use filtered responses if available
-    if (filteredResponses.length > 0) {
-      // Build trainer stats from filtered responses
-      const sessionMap = {};
-      filteredSessions.forEach((session) => {
-        sessionMap[session.id] = session;
-      });
-
-      filteredResponses.forEach((response) => {
-        const sessionId = response.sessionId;
-        const session = sessionMap[sessionId];
-        if (!session) return;
-
-        // Use response.selectedTrainerId if available, else fall back to session trainers
-        let trainerId = response.selectedTrainerId || session.assignedTrainer?.id;
-        let trainerName = response.selectedTrainerName || session.assignedTrainer?.name || "Unknown";
-        if (!trainerId) return;
-
-        // Map legacy/duplicate trainer ID to the current active trainer ID if a name/id match is found
-        if (trainers && trainers.length > 0) {
-          const matchedActiveTrainer = trainers.find(t => 
-            t.id === trainerId || 
-            (t.name && trainerName && t.name.trim().toLowerCase() === trainerName.trim().toLowerCase()) ||
-            (t.email && response.selectedTrainerEmail && t.email.trim().toLowerCase() === response.selectedTrainerEmail.trim().toLowerCase())
-          );
-          if (matchedActiveTrainer) {
-            trainerId = matchedActiveTrainer.id;
-            trainerName = matchedActiveTrainer.name;
-          }
-        }
-
-        // Filter trainer if a specific trainer is selected
-        if (filters.trainerId !== "all" && trainerId !== filters.trainerId) return;
-
-        if (!trainerStats[trainerId]) {
-          trainerStats[trainerId] = {
-            name: trainerName,
-            ratingSum: 0,
-            ratingCount: 0,
-            sessions: new Set(),
-            responses: 0,
-            recentComments: [],
-            domains: new Set(),
-            topics: new Set(),
-          };
-        }
-
-        if (session.domain) {
-          trainerStats[trainerId].domains.add(session.domain);
-        }
-
-        if (session.topic) {
-          trainerStats[trainerId].topics.add(session.topic);
-        }
-
-        trainerStats[trainerId].sessions.add(session.id);
-        trainerStats[trainerId].responses += 1;
-
-        // Extract ratings from response answers
-        const answers = response.answers || [];
-        const ratingAnswers = answers.filter(
-          (a) => (a.type || "").toLowerCase() === "rating" || (a.type || "").toLowerCase() === "overall"
-        );
-        ratingAnswers.forEach((a) => {
-          const rating = Number(a.value) || 0;
-          if (rating > 0) {
-            trainerStats[trainerId].ratingSum += rating;
-            trainerStats[trainerId].ratingCount += 1;
-          }
-        });
-
-        // Extract comments
-        const textAnswers = answers.filter(
-          (a) =>
-            ((a.type || "").toLowerCase() === "text" ||
-              (a.type || "").toLowerCase() === "comment" ||
-              (a.type || "").toLowerCase() === "feedback") &&
-            a.value?.trim()
-        );
-        textAnswers.forEach((a) => {
-          if (trainerStats[trainerId].recentComments.length < 3) {
-            trainerStats[trainerId].recentComments.push({
-              text: a.value,
-              date: session.sessionDate,
-            });
-          }
-        });
-      });
-
-      return Object.entries(trainerStats)
-        .map(([id, data]) => ({
-          id,
-          ...data,
-          domains: Array.from(data.domains),
-          topics: Array.from(data.topics),
-          sessions: data.sessions.size,
-          avgRating:
-            data.ratingCount > 0
-              ? parseFloat((data.ratingSum / data.ratingCount).toFixed(2))
-              : 0,
-        }))
-        .sort((a, b) => b.avgRating - a.avgRating);
+  // Single-day view: either a single date is picked in the custom range,
+  // or every filtered response falls on the same calendar day.
+  const singleDayDate = useMemo(() => {
+    if (filters.dateRange === "custom" && filters.customStartDate) {
+      const start = new Date(filters.customStartDate);
+      const end = filters.customEndDate ? new Date(filters.customEndDate) : start;
+      if (start.toDateString() === end.toDateString()) return start;
     }
-
-    if (hasActiveFilters) {
-      return [];
+    if (responseTrend.length === 1 && filteredResponses.length > 0) {
+      const [y, m, d] = responseTrend[0].fullDate.split("-").map(Number);
+      return new Date(y, m - 1, d);
     }
+    return null;
+  }, [filters.dateRange, filters.customStartDate, filters.customEndDate, responseTrend, filteredResponses]);
 
-    // Default: Use session compiled stats
-    filteredSessions.forEach((session) => {
-      const cs = session.compiledStats;
-      if (!cs) return;
+  // Hour-by-hour breakdown for single-day view
+  const hourlyTrend = useMemo(() => {
+    if (!singleDayDate) return [];
+    const dayKey = singleDayDate.toDateString();
+    const buckets = {};
 
-      // Iterate all trainers in session for proper multi-trainer attribution
-      const sessionTrainers = session.assignedTrainers || (session.assignedTrainer ? [session.assignedTrainer] : []);
-      sessionTrainers.forEach(({ id: rawTrainerId, name: rawTrainerName }) => {
-        if (!rawTrainerId) return;
-
-        let trainerId = rawTrainerId;
-        let trainerName = rawTrainerName;
-
-        // Map legacy/duplicate trainer ID to the current active trainer ID if a name/id match is found
-        if (trainers && trainers.length > 0) {
-          const matchedActiveTrainer = trainers.find(t => 
-            t.id === rawTrainerId || 
-            (t.name && rawTrainerName && t.name.trim().toLowerCase() === rawTrainerName.trim().toLowerCase())
-          );
-          if (matchedActiveTrainer) {
-            trainerId = matchedActiveTrainer.id;
-            trainerName = matchedActiveTrainer.name;
-          }
+    filteredResponses.forEach((response) => {
+      const dateObj = toDateObj(response.submittedAt);
+      if (!dateObj || dateObj.toDateString() !== dayKey) return;
+      const hour = dateObj.getHours();
+      if (!buckets[hour]) buckets[hour] = { responses: 0, ratingSum: 0, ratingsCount: 0 };
+      buckets[hour].responses += 1;
+      (response.answers || []).forEach((a) => {
+        const type = (a.type || "").toLowerCase();
+        const rating = Number(a.value) || 0;
+        if ((type === "rating" || type === "overall") && rating > 0) {
+          buckets[hour].ratingSum += rating;
+          buckets[hour].ratingsCount += 1;
         }
-
-        // Filter trainer if a specific trainer is selected
-        if (filters.trainerId !== "all" && trainerId !== filters.trainerId) return;
-
-        // Use byTrainer stats if available for accurate per-trainer data
-        const tStats = cs.byTrainer?.[trainerId] || cs.byTrainer?.[rawTrainerId];
-        const useTrainerStats = !!tStats;
-
-        if (!trainerStats[trainerId]) {
-          trainerStats[trainerId] = {
-            name: trainerName,
-            ratingSum: 0,
-            ratingCount: 0,
-            sessions: 0,
-            responses: 0,
-            recentComments: [],
-            domains: new Set(),
-            topics: new Set(),
-          };
-        }
-
-        if (session.domain) {
-          trainerStats[trainerId].domains.add(session.domain);
-        }
-
-        if (session.topic) {
-          trainerStats[trainerId].topics.add(session.topic);
-        }
-
-        const statsToUse = useTrainerStats ? tStats : cs;
-        Object.entries(statsToUse.ratingDistribution || {}).forEach(
-          ([rating, count]) => {
-            trainerStats[trainerId].ratingSum += Number(rating) * count;
-            trainerStats[trainerId].ratingCount += count;
-          },
-        );
-        trainerStats[trainerId].responses += statsToUse.totalResponses || 0;
-        trainerStats[trainerId].sessions += 1;
-        const comments = processQualitativeComments(statsToUse.topComments || cs.comments || [], 'high');
-        comments.slice(0, 2).forEach((c) => {
-          if (trainerStats[trainerId].recentComments.length < 3) {
-            trainerStats[trainerId].recentComments.push({
-              text: typeof c === "string" ? c : c.text,
-              date: session.sessionDate,
-            });
-          }
-        });
-      }); // end sessionTrainers.forEach
+      });
     });
 
-    return Object.entries(trainerStats)
-      .map(([id, data]) => ({
-        id,
-        ...data,
-        domains: Array.from(data.domains),
-        topics: Array.from(data.topics),
-        avgRating:
-          data.ratingCount > 0
-            ? (data.ratingSum / data.ratingCount).toFixed(1)
-            : 0,
-      }))
-      .sort((a, b) => b.avgRating - a.avgRating);
-  }, [filteredSessions, filteredResponses, filters.dateRange, filters.trainerId]);
+    const hours = Object.keys(buckets).map(Number);
+    if (hours.length === 0) return [];
+    // Pad one hour on each side so a single active hour still renders as an area
+    const minHour = Math.max(0, Math.min(...hours) - 1);
+    const maxHour = Math.min(23, Math.max(...hours) + 1);
+
+    const result = [];
+    for (let h = minHour; h <= maxHour; h++) {
+      const b = buckets[h] || { responses: 0, ratingSum: 0, ratingsCount: 0 };
+      result.push({
+        hour: h,
+        label: formatHour(h),
+        rangeLabel: `${formatHour(h)} – ${formatHour((h + 1) % 24)}`,
+        responses: b.responses,
+        avgRating: b.ratingsCount > 0 ? (b.ratingSum / b.ratingsCount).toFixed(2) : null,
+      });
+    }
+    return result;
+  }, [singleDayDate, filteredResponses]);
+
+  const showHourlyTrend = hourlyTrend.length > 0;
+
+  const getTrainerNameForItem = (item) => {
+    if (item.trainerName) return item.trainerName;
+    if (item.selectedTrainerName) return item.selectedTrainerName;
+    if (!item.sessionId) return "";
+    const names = new Set();
+    String(item.sessionId)
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean)
+      .forEach((sid) => {
+        const session = sessions.find((s) => s.id === sid);
+        if (!session) return;
+        let tName =
+          session.trainerName ||
+          session.assignedTrainer?.name ||
+          (session.assignedTrainers || []).map((t) => t.name).filter(Boolean).join(", ");
+        if (!tName && session.trainerIds?.length && trainers.length) {
+          tName = trainers
+            .filter((t) => session.trainerIds.includes(t.id) || session.trainerIds.includes(t.trainer_id))
+            .map((t) => t.name)
+            .join(", ");
+        }
+        if (tName) names.add(tName);
+      });
+    return Array.from(names).join(", ");
+  };
+
+  const sentimentSections = [
+    {
+      title: "Highlights",
+      description: "Exceptional feedback",
+      icon: <ThumbsUp className="h-3.5 w-3.5 text-emerald-600" />,
+      items: aggregatedStats.qualitative?.high || [],
+      empty: "No highlights yet.",
+    },
+    {
+      title: "Attention",
+      description: "Pain points",
+      icon: <AlertCircle className="h-3.5 w-3.5 text-red-600" />,
+      items: aggregatedStats.qualitative?.low || [],
+      empty: "No concerns reported.",
+    },
+    {
+      title: "Key Learning",
+      description: "Topics mastered",
+      icon: <Lightbulb className="h-3.5 w-3.5 text-blue-600" />,
+      items: (aggregatedStats.topicsLearned || []).map((topic) => ({
+        text: topic.name || topic,
+        count: topic.count || 1,
+        sessionId: topic.sessionId,
+      })),
+      empty: "Analysis in progress.",
+    },
+    {
+      title: "Future Demand",
+      description: "Upcoming interests",
+      icon: <Rocket className="h-3.5 w-3.5 text-violet-600" />,
+      items: (aggregatedStats.qualitative?.future || []).map((item) => ({
+        ...item,
+        avgRating: null,
+      })),
+      empty: "No requests yet.",
+    },
+  ];
 
   if (loading) {
     return (
@@ -1354,10 +1303,11 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
                       >
                         <CalendarIcon className="mr-1 h-3 w-3 shrink-0" />
                         <span className="truncate">
-                          {filters.customStartDate && filters.customEndDate
+                          {filters.customStartDate && filters.customEndDate &&
+                          filters.customStartDate.toDateString() !== filters.customEndDate.toDateString()
                             ? `${format(filters.customStartDate, "dd MMM")} - ${format(filters.customEndDate, "dd MMM")}`
                             : filters.customStartDate
-                              ? `${format(filters.customStartDate, "dd MMM")} - ?`
+                              ? format(filters.customStartDate, "dd MMM yyyy")
                               : filters.customEndDate
                                 ? `? - ${format(filters.customEndDate, "dd MMM")}`
                                 : "Select dates"}
@@ -1497,39 +1447,131 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
           </CardContent>
         </Card>
 
-        <Card className="bg-purple-500/5 border-purple-500/20">
+        <Card className="bg-slate-500/5 border-slate-300">
           <CardContent className="pt-3 pb-3">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[13px] font-semibold text-muted-foreground">
-                  Active Domains
-                </p>
-                <h3 className="text-xl font-bold text-purple-600 mt-0.5">
-                  {domainAnalyticsData.chartData.length}
-                </h3>
-              </div>
-              <div className="bg-purple-500/10 p-1.5 rounded-full">
-                <Sparkles className="h-4 w-4 text-purple-600" />
+              <p className="text-[13px] font-semibold text-muted-foreground">
+                Active Domains
+              </p>
+              <div className="bg-slate-500/10 p-1.5 rounded-full">
+                <Sparkles className="h-4 w-4 text-slate-600" />
               </div>
             </div>
-            <p className="text-[10px] text-muted-foreground mt-2">
-              Areas of training
-            </p>
+            {domainAnalyticsData.chartData.length > 0 ? (
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {domainAnalyticsData.chartData.slice(0, 4).map((d) => (
+                  <span
+                    key={d.name}
+                    title={`${d.name} · ${d.responses} responses`}
+                    className="max-w-full px-1.5 py-0.5 rounded-md border border-slate-300 text-slate-700 text-[11px] font-semibold truncate"
+                  >
+                    {d.name}
+                  </span>
+                ))}
+                {domainAnalyticsData.chartData.length > 4 && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="px-1.5 py-0.5 text-slate-500 text-[11px] font-semibold cursor-default">
+                          +{domainAnalyticsData.chartData.length - 4} more
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="text-xs">
+                        {domainAnalyticsData.chartData.slice(4).map((d) => d.name).join(", ")}
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+              </div>
+            ) : (
+              <p className="text-[11px] text-muted-foreground mt-2">No domains yet</p>
+            )}
           </CardContent>
         </Card>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-10 gap-4">
-        <Card className="lg:col-span-5">
+        <Card className="lg:col-span-4">
           <CardHeader className="pb-1 pt-2">
-            <CardTitle className="text-[13px] font-medium">Performance Trend</CardTitle>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="text-[13px] font-medium">Performance Trend</CardTitle>
+              {showHourlyTrend && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded-full">
+                  <Clock className="h-2.5 w-2.5" />
+                  Hourly · {format(singleDayDate, "dd MMM yyyy")}
+                </span>
+              )}
+            </div>
             <CardDescription className="text-[10px]">
-              Response volume
+              {showHourlyTrend ? "Responses by hour of day" : "Response volume"}
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-0 pb-2">
             <div className="h-[160px] w-full">
-              {responseTrend.length > 0 ? (
+              {showHourlyTrend ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={hourlyTrend}>
+                    <defs>
+                      <linearGradient id="colorResHourly" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="hsl(var(--primary))" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="hsl(var(--primary))" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      vertical={false}
+                      stroke="hsl(var(--muted-foreground)/0.1)"
+                    />
+                    <XAxis
+                      dataKey="label"
+                      axisLine={false}
+                      tickLine={false}
+                      interval="preserveStartEnd"
+                      tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 10 }}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
+                    />
+                    <RechartsTooltip
+                      content={({ active, payload }) => {
+                        if (active && payload && payload.length) {
+                          const p = payload[0].payload;
+                          return (
+                            <div className="bg-background border border-border p-1.5 rounded-lg shadow-xl">
+                              <p className="text-[10px] text-muted-foreground font-medium mb-0.5">
+                                {p.rangeLabel}
+                              </p>
+                              <div className="flex items-center gap-1.5">
+                                <div className="h-1.5 w-1.5 rounded-full bg-primary" />
+                                <p className="text-[13px] font-bold">{p.responses} Responses</p>
+                              </div>
+                              {p.avgRating && (
+                                <p className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1">
+                                  <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+                                  Avg {p.avgRating}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        }
+                        return null;
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="responses"
+                      stroke="hsl(var(--primary))"
+                      strokeWidth={2}
+                      fillOpacity={1}
+                      fill="url(#colorResHourly)"
+                      dot={{ r: 2.5, fill: "hsl(var(--primary))", strokeWidth: 0 }}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              ) : responseTrend.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={responseTrend}>
                     <defs>
@@ -1688,37 +1730,89 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
           </CardContent>
         </Card>
 
-        <Card className="lg:col-span-2">
+        <Card className="lg:col-span-3 relative">
           <CardHeader className="pb-1 pt-2">
             <CardTitle className="text-[13px] font-medium">Domain Breakdown</CardTitle>
             <CardDescription className="text-[10px]">
-              Training performance
+              Responses by domain
             </CardDescription>
           </CardHeader>
+          {domainAnalyticsData.chartData.length > 0 && (
+            <div className="absolute top-2 right-3 z-10 flex flex-col items-end gap-0.5 max-w-[45%]">
+              {domainAnalyticsData.chartData.slice(0, 4).map((d, index) => {
+                const pct =
+                  domainAnalyticsData.totalResponses > 0
+                    ? Math.round((d.responses / domainAnalyticsData.totalResponses) * 100)
+                    : 0;
+                return (
+                  <div key={d.name} className="flex items-center gap-1 max-w-full" title={`${d.name} · ${d.responses} responses`}>
+                    <span
+                      className="h-1.5 w-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: DOMAIN_COLORS[index % DOMAIN_COLORS.length] }}
+                    />
+                    <span className="text-[9px] font-medium text-muted-foreground truncate">{d.name}</span>
+                    <span className="text-[9px] font-semibold shrink-0">{pct}%</span>
+                  </div>
+                );
+              })}
+              {domainAnalyticsData.chartData.length > 4 && (
+                <span
+                  className="text-[9px] text-muted-foreground"
+                  title={domainAnalyticsData.chartData.slice(4).map((d) => d.name).join(", ")}
+                >
+                  +{domainAnalyticsData.chartData.length - 4} more
+                </span>
+              )}
+            </div>
+          )}
           <CardContent className="pt-0 pb-2">
             <div className="h-[160px] w-full">
               {domainAnalyticsData.chartData.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={domainAnalyticsData.chartData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={45}
-                      outerRadius={65}
-                      paddingAngle={3}
-                      dataKey="responses"
-                    >
-                      {domainAnalyticsData.chartData.map((entry, index) => (
-                        <Cell
-                          key={`cell-${index}`}
-                          fill={DOMAIN_COLORS[index % DOMAIN_COLORS.length]}
-                        />
-                      ))}
-                    </Pie>
-                    <RechartsTooltip />
-                  </PieChart>
-                </ResponsiveContainer>
+                <div className="h-full w-full relative">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={domainAnalyticsData.chartData}
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={42}
+                        outerRadius={64}
+                        paddingAngle={domainAnalyticsData.chartData.length > 1 ? 3 : 0}
+                        dataKey="responses"
+                        nameKey="name"
+                      >
+                        {domainAnalyticsData.chartData.map((entry, index) => (
+                          <Cell
+                            key={`cell-${index}`}
+                            fill={DOMAIN_COLORS[index % DOMAIN_COLORS.length]}
+                          />
+                        ))}
+                      </Pie>
+                      <RechartsTooltip
+                        content={({ active, payload }) => {
+                          if (active && payload && payload.length) {
+                            const p = payload[0].payload;
+                            return (
+                              <div className="bg-background border border-border p-1.5 rounded-lg shadow-xl">
+                                <p className="text-[11px] font-bold">{p.name}</p>
+                                <p className="text-[10px] text-muted-foreground">
+                                  {p.responses} responses · Avg {p.avgRating || "—"}
+                                </p>
+                              </div>
+                            );
+                          }
+                          return null;
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span className="text-sm font-bold leading-none">
+                      {domainAnalyticsData.totalResponses}
+                    </span>
+                    <span className="text-[9px] text-muted-foreground">responses</span>
+                  </div>
+                </div>
               ) : (
                 <div className="flex items-center justify-center h-full text-muted-foreground text-[13px] font-medium">
                   No domain data available
@@ -1729,174 +1823,108 @@ const CollegeAnalytics = ({ collegeId, collegeName, collegeLogo, onBack }) => {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card>
-          <CardHeader className="pb-1 pt-2">
-            <CardTitle className="text-[13px] font-medium">Rating Distribution</CardTitle>
-            <CardDescription className="text-[10px]">
-              Feedback volume
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-0 pb-2">
-            <div className="h-[160px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={ratingDistributionData} layout="vertical">
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    horizontal={true}
-                    vertical={false}
-                    stroke="hsl(var(--muted-foreground)/0.1)"
-                  />
-                  <XAxis type="number" hide />
-                  <YAxis
-                    dataKey="rating"
-                    type="category"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{
-                      fill: "hsl(var(--muted-foreground))",
-                      fontSize: 11,
-                    }}
-                  />
-                  <RechartsTooltip
-                    cursor={{ fill: "hsl(var(--muted)/0.4)" }}
-                    content={({ active, payload }) => {
-                      if (active && payload && payload.length) {
-                        return (
-                          <div className="bg-background border border-border p-1.5 rounded shadow-lg">
-                            <p className="text-[13px] font-bold">
-                              {payload[0].value} ratings
-                            </p>
-                          </div>
-                        );
-                      }
-                      return null;
-                    }}
-                  />
-                  <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={16}>
-                    {ratingDistributionData.map((entry, index) => (
-                      <Cell
-                        key={`cell-${index}`}
-                        fill={
-                          index === 4
-                            ? "#22c55e"
-                            : index === 3
-                              ? "#84cc16"
-                              : index === 2
-                                ? "#eab308"
-                                : index === 1
-                                  ? "#f97316"
-                                  : "#ef4444"
-                        }
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
+      {/* Student Sentiment */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <div className="h-6 w-6 rounded bg-slate-900 flex items-center justify-center">
+            <HeartHandshake className="h-3 w-3 text-white" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Student Sentiment</h2>
+            <p className="text-[9px] text-muted-foreground uppercase tracking-wider font-semibold">Qualitative insights</p>
+          </div>
+        </div>
 
-        <Card>
-          <CardHeader className="pb-1 pt-2">
-            <CardTitle className="text-[13px] font-medium">Trainers</CardTitle>
-            <CardDescription className="text-[10px]">
-              Highest rated
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="h-[160px] overflow-y-auto scrollbar-hide">
-            <div className="space-y-2">
-              {topTrainers.length > 0 ? (
-                topTrainers.map((trainer, idx) => (
-                  <div
-                    key={trainer.id}
-                    className="flex items-center justify-between p-2 rounded-lg border border-border/50 hover:border-primary/30 transition-colors"
-                  >
-                    <div className="flex items-center gap-2">
-                      <div className="h-6 w-6 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-[10px]">
-                        #{idx + 1}
-                      </div>
-                      <div className="space-y-0.5">
-                        <p className="font-semibold text-[13px] leading-none">
-                          {trainer.name}
-                        </p>
-                        <p className="text-[10px] text-muted-foreground">
-                          {trainer.sessions} sessions · {trainer.responses}{" "}
-                          responses
-                        </p>
-                        <div className="flex flex-wrap gap-0.5 mt-0.5">
-                          {trainer.domains.map((domain, i) => (
-                            <span
-                              key={i}
-                              className="px-1 py-0.5 bg-blue-500/10 text-blue-600 rounded text-[10px] font-medium"
-                            >
-                              {domain}
-                            </span>
-                          ))}
-                          {trainer.topics.slice(0, 3).map((topic, i) => (
-                            <span
-                              key={i}
-                              className="px-1 py-0.5 bg-green-500/10 text-green-600 rounded text-[10px]"
-                            >
-                              {topic}
-                            </span>
-                          ))}
-                          {trainer.topics.length > 3 && (
-                            <span className="text-[10px] text-muted-foreground">
-                              +{trainer.topics.length - 3} more
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-0.5 bg-primary/10 px-1.5 py-0.5 rounded-full">
-                      <Star className="h-2.5 w-2.5 text-primary fill-primary" />
-                      <span className="text-[10px] font-bold text-primary">
-                        {trainer.avgRating}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="text-center py-6 text-muted-foreground text-[13px] font-medium">
-                  No trainer data available
-                </div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {sentimentSections.map((section) => {
+            const expanded = expandedSections[section.title];
+            const maxItems = 8;
+            const itemsToShow = expanded ? section.items : section.items.slice(0, maxItems);
+            const moreCount = Math.max(0, section.items.length - itemsToShow.length);
 
-        <Card>
-          <CardHeader className="pb-1 pt-2">
-            <CardTitle className="text-[13px] font-medium">Topics Summary</CardTitle>
-            <CardDescription className="text-[10px]">
-              Frequent topics
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="h-[160px] overflow-hidden scrollbar-hide pt-0 pb-1">
-            <div className="flex flex-wrap gap-1.5">
-              {aggregatedStats.topicsLearned.length > 0 ? (
-                aggregatedStats.topicsLearned.map((topic, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center gap-1 bg-primary/5 border border-primary/20 px-2 py-1 rounded-full whitespace-nowrap"
-                  >
-                    <span className="text-[11px] font-semibold">
-                      {topic.name}
-                    </span>
-                    <span className="text-[8px] bg-primary/10 px-1 rounded-full text-primary">
-                      {topic.count}
-                    </span>
+            return (
+              <Card key={section.title} className="flex flex-col h-[350px] border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition-shadow">
+                <CardHeader className="p-3 bg-slate-50/50 border-b border-slate-100">
+                  <div className="flex items-center gap-1.5 mb-0.5">
+                    {section.icon}
+                    <CardTitle className="text-xs font-bold text-slate-900">
+                      {section.title}
+                    </CardTitle>
                   </div>
-                ))
-              ) : (
-                <div className="text-center py-6 text-muted-foreground text-[13px] font-medium w-full">
-                  No topic data available
-                </div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+                  <CardDescription className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                    {section.description}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex-1 overflow-hidden p-0">
+                  <div className="h-full overflow-y-auto p-3 space-y-2 primary-scrollbar">
+                    {section.items.length > 0 ? (
+                      <>
+                        {itemsToShow.map((item, index) => {
+                          const tName = showTrainerName ? getTrainerNameForItem(item) : "";
+                          const sId = showSessionId ? item.sessionId : "";
+                          const metaLabel = [sId, tName].filter(Boolean).join(" | ");
+                          return (
+                            <div
+                              key={`${section.title}-${index}`}
+                              className="group rounded-lg border border-slate-100 p-2.5 bg-white hover:border-slate-200 transition-all"
+                            >
+                              <p className="text-[11px] leading-tight text-slate-700 font-medium italic">
+                                "{item.text || item.value || item.name || "—"}"
+                              </p>
+                              <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-50 gap-2">
+                                <div className="flex items-start gap-2 max-w-full overflow-hidden">
+                                  {item.avgRating != null && (
+                                    <div className="flex items-center gap-1 text-[9px] font-black text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded-full border border-amber-100/50 flex-shrink-0">
+                                      <Star className="h-2.5 w-2.5 fill-amber-600" />
+                                      {item.avgRating}
+                                    </div>
+                                  )}
+                                  {metaLabel && (
+                                    <div
+                                      className="text-[9px] font-mono text-slate-500 break-words select-all"
+                                      title={metaLabel}
+                                    >
+                                      {metaLabel}
+                                    </div>
+                                  )}
+                                </div>
+                                {item.count != null && (
+                                  <p className="text-[8px] font-bold text-slate-400 uppercase flex-shrink-0">
+                                    {item.count} {item.count === 1 ? "Cit." : "Cits."}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {section.items.length > maxItems && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedSections((prev) => ({
+                                ...prev,
+                                [section.title]: !prev[section.title],
+                              }))
+                            }
+                            className="w-full rounded-lg border border-dashed border-slate-200 bg-white/70 px-2 py-1 text-[10px] font-semibold text-slate-500 hover:bg-slate-50"
+                          >
+                            {expanded ? "Show less" : `+${moreCount} more...`}
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <div className="h-full flex flex-col items-center justify-center text-center p-4 opacity-50">
+                        <MessageSquare className="h-4 w-4 text-slate-300 mb-2" />
+                        <p className="text-[10px] font-semibold text-slate-400 italic uppercase tracking-widest">{section.empty}</p>
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

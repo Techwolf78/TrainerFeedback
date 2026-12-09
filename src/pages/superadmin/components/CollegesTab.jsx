@@ -44,6 +44,7 @@ import {
   getCollegeCodeValidationMessage,
   normalizeCollegeCode,
 } from "@/services/superadmin/collegeService";
+import { useSearchParams } from "react-router-dom";
 import CollegeAnalytics from "./CollegeAnalytics";
 
 const CollegesTab = ({
@@ -79,8 +80,42 @@ const CollegesTab = ({
   const [isBulkAdding, setIsBulkAdding] = useState(false);
 
   // Analytics view state
-  const [selectedCollegeForAnalytics, setSelectedCollegeForAnalytics] =
-    useState(null);
+  // Analytics view state lives in the URL (?college=<name-slug>) so a refresh
+  // returns to the same college's analytics
+  const [searchParams, setSearchParams] = useSearchParams();
+  const collegeParam = searchParams.get("college");
+
+  const slugifyCollegeName = (name = "") =>
+    name
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+
+  const selectedCollegeForAnalytics = React.useMemo(() => {
+    if (!collegeParam) return null;
+    const param = collegeParam.toLowerCase();
+    return (
+      colleges.find((c) => slugifyCollegeName(c.name) === param) ||
+      colleges.find((c) => c.id === collegeParam) ||
+      colleges.find((c) => (c.code || "").toLowerCase() === param) ||
+      null
+    );
+  }, [collegeParam, colleges]);
+
+  const setSelectedCollegeForAnalytics = (college) => {
+    const params = new URLSearchParams(searchParams);
+    if (college) {
+      const slug = slugifyCollegeName(college.name);
+      // Fall back to the id when the name slug is empty or shared by another college
+      const isUnique =
+        slug && colleges.filter((c) => slugifyCollegeName(c.name) === slug).length === 1;
+      params.set("college", isUnique ? slug : college.id);
+    } else {
+      params.delete("college");
+    }
+    setSearchParams(params);
+  };
 
   // Search
   const [searchQuery, setSearchQuery] = useState("");

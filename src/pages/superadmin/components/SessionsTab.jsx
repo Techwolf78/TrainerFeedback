@@ -21,6 +21,7 @@ import {
   XCircle,
   Filter,
   RotateCcw,
+  Search,
 } from "lucide-react";
 import { FiCheckSquare } from "react-icons/fi";
 import { Button } from "@/components/ui/button";
@@ -224,7 +225,53 @@ const SessionsTab = ({
 
   // loadInitialData removed - data comes from context
 
-  // Filter Logic (including tab filter)
+  // General search across project code, college, trainer, topic, domain, etc.
+  const searchTokens = useMemo(
+    () =>
+      (filters.topic || "")
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean),
+    [filters.topic]
+  );
+
+  const collegeNameById = useMemo(() => {
+    const map = {};
+    (colleges || []).forEach((c) => {
+      map[c.id] = [c.name, c.code].filter(Boolean).join(" ");
+    });
+    return map;
+  }, [colleges]);
+
+  const buildSessionSearchText = (session) => {
+    const trainersList =
+      session.assignedTrainers ||
+      (session.assignedTrainer ? [session.assignedTrainer] : []);
+    return [
+      session.id,
+      session.topic,
+      session.projectCode,
+      session.collegeName,
+      collegeNameById[session.collegeId],
+      session.domain,
+      session.course,
+      session.year,
+      session.branch,
+      ...(session.branches || []),
+      session.batch,
+      ...(session.batches || []),
+      session.academicYear,
+      session.sessionDate,
+      session.sessionTime,
+      session.status,
+      session.trainerName,
+      ...trainersList.flatMap((t) => [t?.name, t?.trainer_id, t?.email]),
+    ]
+      .filter((v) => v != null && v !== "")
+      .join(" ")
+      .toLowerCase();
+  };
+
   // Filter Logic (including tab filter)
   const filteredSessions = useMemo(() => {
     return sessions
@@ -263,11 +310,12 @@ const SessionsTab = ({
           session.projectCode !== filters.projectCode
         )
           return false; // [NEW]
-        if (
-          filters.topic &&
-          !session.topic.toLowerCase().includes(filters.topic.toLowerCase())
-        )
-          return false;
+        // General search: every word must match at least one session field
+        if (searchTokens.length > 0) {
+          const haystack = buildSessionSearchText(session);
+          if (!searchTokens.every((token) => haystack.includes(token)))
+            return false;
+        }
 
         return true;
       })
@@ -277,7 +325,7 @@ const SessionsTab = ({
         const dateB = new Date(b.sessionDate || 0);
         return dateB - dateA;
       });
-  }, [sessions, sessionTab, filters]);
+  }, [sessions, sessionTab, filters, searchTokens, collegeNameById]);
 
   // Session Creation Logic
 
@@ -948,7 +996,7 @@ const SessionsTab = ({
             </div>
           </CardHeader>
           <CardContent className="px-4 pt-1 pb-3">
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
               <div className="space-y-1">
                 <Label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">College</Label>
                 <Select
@@ -1053,26 +1101,32 @@ const SessionsTab = ({
                 </Select>
               </div>
 
-              <div className="space-y-1">
-                <Label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Search Topic</Label>
-                <Input
-                  placeholder="Search topics..."
-                  value={filters.topic}
-                  onChange={(e) =>
-                    setFilters({ ...filters, topic: e.target.value })
-                  }
-                  className="h-8 text-xs"
-                />
-              </div>
             </div>
           </CardContent>
         </Card>
 
         {/* Sessions Table Toolbar */}
-        <div className="flex items-center justify-between pt-0.5">
-          <p className="text-xs font-medium text-slate-500">
-            Showing {filteredSessions.length} session(s)
-          </p>
+        <div className="flex items-center justify-between gap-3 pt-0.5">
+          <div className="relative w-full max-w-sm">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+            <Input
+              placeholder="Search project code, college, trainer, topic..."
+              title="Searches project code, college, trainer, topic, domain, course, department, batch, date and session ID"
+              value={filters.topic}
+              onChange={(e) => setFilters({ ...filters, topic: e.target.value })}
+              className="h-8 pl-8 pr-7 text-xs"
+            />
+            {filters.topic && (
+              <button
+                type="button"
+                onClick={() => setFilters({ ...filters, topic: "" })}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="Clear search"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"

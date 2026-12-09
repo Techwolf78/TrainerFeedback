@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { getSessionTrainingHours } from "@/lib/trainingHours";
+import useSessionResponseDays from "@/hooks/useSessionResponseDays";
 import {
   Users,
   Star,
@@ -124,7 +126,7 @@ const cleanCommentText = (rawText) => {
 /**
  * Computes aggregated statistics for a single trainer across all sessions.
  */
-export const computeTrainerComparisonStats = (trainer, sessions = []) => {
+export const computeTrainerComparisonStats = (trainer, sessions = [], responseDays = {}) => {
   if (!trainer) return null;
 
   const stats = {
@@ -160,7 +162,7 @@ export const computeTrainerComparisonStats = (trainer, sessions = []) => {
     }
 
     // Hours
-    const hours = (Number(session.sessionDuration) || 60) / 60;
+    const hours = getSessionTrainingHours(session, responseDays);
     stats.totalHours += hours;
 
     // Responses & Rating Distribution
@@ -392,16 +394,27 @@ const TrainerComparison = ({
   const [praiseLimit, setPraiseLimit] = useState(4);
   const [constructiveLimit, setConstructiveLimit] = useState(4);
 
+  // Only the compared trainers' sessions need response-day lookups
+  const comparedSessions = useMemo(
+    () =>
+      (sessions || []).filter((session) => {
+        if (!(session.compiledStats || session.stats)) return false;
+        return trainers.some((t) => resolveTrainerStatsFromSession(session, t));
+      }),
+    [trainers, sessions]
+  );
+  const responseDays = useSessionResponseDays(comparedSessions);
+
   // Compute stats for each selected trainer
   const computedTrainers = useMemo(() => {
     return trainers.map((t, index) => {
-      const stats = computeTrainerComparisonStats(t, sessions);
+      const stats = computeTrainerComparisonStats(t, sessions, responseDays);
       return {
         ...stats,
         theme: TRAINER_THEMES[index % TRAINER_THEMES.length],
       };
     });
-  }, [trainers, sessions]);
+  }, [trainers, sessions, responseDays]);
 
   // Radar chart data formatted for Recharts
   const radarData = useMemo(() => {

@@ -53,6 +53,8 @@ import { useAuth } from "@/contexts/AuthContext";
 // Removed legacy mock imports
 import { getAnalyticsSessions } from "@/services/superadmin/sessionService"; 
 import { processQualitativeComments, isValidTopicOrInterest } from "@/services/superadmin/responseService";
+import { getSessionTrainingHours, sumTrainingHours } from "@/lib/trainingHours";
+import useSessionResponseDays from "@/hooks/useSessionResponseDays";
 import { toast } from "sonner";
 
 const blankSegmentStats = {
@@ -245,7 +247,7 @@ const TrainerOverview = ({ sessions = [], isLoading: isDashboardLoading = false 
       }
 
       stats.totalResponses += cs.totalResponses || 0;
-      stats.totalHours += (Number(session.sessionDuration) || 60) / 60;
+      stats.totalHours += getSessionTrainingHours(session, responseDays);
 
       Object.entries(cs.ratingDistribution || {}).forEach(([rating, count]) => {
         stats.ratingDistribution[rating] =
@@ -335,7 +337,11 @@ const TrainerOverview = ({ sessions = [], isLoading: isDashboardLoading = false 
           includeActive: true, // include active sessions too
         });
 
-        const computedStats = aggregateStatsFromSessions(fetchedSessions);
+        const computedStats = {
+          ...aggregateStatsFromSessions(fetchedSessions),
+          // Kept so training hours can be recomputed once response days load
+          _sessionsForHours: fetchedSessions.filter((s) => s.compiledStats),
+        };
 
         setAnalyticsCache((prev) => ({ ...prev, [cacheKey]: computedStats }));
         setAnalyticsData(computedStats);
@@ -353,6 +359,13 @@ const TrainerOverview = ({ sessions = [], isLoading: isDashboardLoading = false 
 
   const filteredSessions = useMemo(() => [], []);
 
+  // Distinct response days per session (training hours fallback for unset/low durations)
+  const hoursSessions = useMemo(
+    () => [...sessions, ...(analyticsData?._sessionsForHours || [])],
+    [sessions, analyticsData]
+  );
+  const responseDays = useSessionResponseDays(hoursSessions);
+
   const aggregatedStats = useMemo(() => {
     // 1. Initial State / Global View -> Use aggregation of all trainer sessions
     const isDefaultView =
@@ -368,6 +381,13 @@ const TrainerOverview = ({ sessions = [], isLoading: isDashboardLoading = false 
     }
 
     // 2. Filtered View -> Use Dynamic Data
+    if (analyticsData?._sessionsForHours) {
+      return {
+        ...analyticsData,
+        totalHours: sumTrainingHours(analyticsData._sessionsForHours, responseDays),
+      };
+    }
+
     return (
       analyticsData || {
         totalSessions: 0,
@@ -380,7 +400,7 @@ const TrainerOverview = ({ sessions = [], isLoading: isDashboardLoading = false 
         qualitative: { high: [], low: [], future: [] },
       }
     );
-  }, [analyticsData, sessions, filters]);
+  }, [analyticsData, sessions, filters, responseDays]);
 
   // 1. Rating Distribution
   const ratingDistributionData = useMemo(() => {

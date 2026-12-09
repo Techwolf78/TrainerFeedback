@@ -23,6 +23,7 @@ import {
   Search,
   Check,
   ChevronsUpDown,
+  CalendarDays,
 } from "lucide-react";
 import { getAcademicConfig } from "@/services/superadmin/academicService";
 import { getAllTemplates as getTemplates } from "@/services/superadmin/templateService";
@@ -30,7 +31,16 @@ import {
   createSession,
   updateSession,
 } from "@/services/superadmin/sessionService";
+import { getResponseTrendData } from "@/services/superadmin/responseService";
 import { toast } from "sonner";
+
+// Default training hours per day of training
+const HOURS_PER_TRAINING_DAY = 6;
+// Durations at or below this (in minutes) are treated as placeholder values
+const LOW_DURATION_THRESHOLD_MIN = 3 * 60;
+
+const isDurationUnsetOrLow = (minutes) =>
+  !Number(minutes) || Number(minutes) <= LOW_DURATION_THRESHOLD_MIN;
 
 // Config
 const DOMAIN_OPTIONS = [
@@ -99,12 +109,42 @@ const SessionWizard = ({
       (defaultTrainerId && trainers.length > 0 ? [trainers[0].id] : []),
     sessionDate: session?.sessionDate || "",
     sessionTime: session?.sessionTime || "AM",
-    sessionDuration: session?.sessionDuration || 60,
+    // Unset or placeholder (1-3h) durations default to one 6h training day;
+    // for existing sessions this is refined below from the response days.
+    sessionDuration: isDurationUnsetOrLow(session?.sessionDuration)
+      ? HOURS_PER_TRAINING_DAY * 60
+      : Number(session.sessionDuration),
     questions: session?.questions || [],
     templateId: session?.templateId || "",
     ttl: session?.ttl || "720",
     projectCode: session?.projectCode || "",
   });
+
+  // Number of distinct days on which responses were collected (existing sessions only)
+  const [responseDays, setResponseDays] = useState(null);
+
+  useEffect(() => {
+    if (!session?.id) return;
+    let cancelled = false;
+    getResponseTrendData([session.id])
+      .then((trendMap) => {
+        if (cancelled) return;
+        const days = Object.keys(trendMap || {}).length;
+        setResponseDays(days);
+        // Only replace a duration that was unset or a low placeholder
+        if (days > 0 && isDurationUnsetOrLow(session.sessionDuration)) {
+          setFormData((prev) => ({
+            ...prev,
+            sessionDuration: days * HOURS_PER_TRAINING_DAY * 60,
+          }));
+        }
+      })
+      .catch((err) => console.error("Failed to load response days", err));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.id]);
 
   // Load Templates on Mount
   useEffect(() => {
@@ -1095,8 +1135,34 @@ const SessionWizard = ({
                     sessionDuration: val ? Number(val) * 60 : 0,
                   });
                 }}
-                placeholder="e.g., 4 or 24"
+                placeholder="e.g., 6 or 24"
               />
+              {responseDays > 0 && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <CalendarDays className="h-3 w-3" />
+                    Responses collected over {responseDays}{" "}
+                    {responseDays === 1 ? "day" : "days"} ({responseDays} ×{" "}
+                    {HOURS_PER_TRAINING_DAY}h = {responseDays * HOURS_PER_TRAINING_DAY}h)
+                  </span>
+                  {formData.sessionDuration !==
+                    responseDays * HOURS_PER_TRAINING_DAY * 60 && (
+                    <button
+                      type="button"
+                      className="font-semibold text-primary hover:underline shrink-0"
+                      onClick={() =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          sessionDuration:
+                            responseDays * HOURS_PER_TRAINING_DAY * 60,
+                        }))
+                      }
+                    >
+                      Use
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <div className="space-y-2">
               <Label>Auto-Close (Hours)</Label>

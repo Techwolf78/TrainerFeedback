@@ -72,6 +72,8 @@ import { getAcademicConfig } from "@/services/superadmin/academicService";
 import { getAnalyticsSessions, getSessionById } from "@/services/superadmin/sessionService";
 import { getResponseTrendData, getResponses, getFeedbacksByDateRange, compileSessionStatsFromResponses, getSessionStats, processQualitativeComments, isValidTopicOrInterest } from "@/services/superadmin/responseService";
 import { cn } from "@/lib/utils";
+import { getSessionTrainingHours, sumTrainingHours } from "@/lib/trainingHours";
+import useSessionResponseDays from "@/hooks/useSessionResponseDays";
 
 import { toast } from "sonner";
 
@@ -201,6 +203,8 @@ const OverviewTab = ({
   const [isFetchingTrendData, setIsFetchingTrendData] = useState(false);
   const [fetchedFilteredSessions, setFetchedFilteredSessions] = useState([]);
   const [filteredResponses, setFilteredResponses] = useState([]);
+  // Distinct response days per session (for sessions with unset/low duration)
+  const responseDays = useSessionResponseDays(fetchedFilteredSessions, filteredResponses);
 
   // Navigated month state (defaults to today)
   const [navigatedMonth, setNavigatedMonth] = useState(() => new Date());
@@ -257,7 +261,7 @@ const OverviewTab = ({
       const cs = s.compiledStats;
 
       // Always count session duration even if we don't have compiled stats yet
-      agg.totalHours += s.sessionDuration ? (Number(s.sessionDuration) / 60) : 1;
+      agg.totalHours += getSessionTrainingHours(s, responseDays);
       if (!cs) return;
 
       const isTrainerFilterApplied = filters.trainerId !== "all";
@@ -726,7 +730,11 @@ const OverviewTab = ({
           sEnd.setHours(23, 59, 59, 999);
           return sDate >= sStart && sDate <= sEnd;
         });
-        const computedStats = aggregateStatsFromSessions(sessionsInActiveRange);
+        const computedStats = {
+          ...aggregateStatsFromSessions(sessionsInActiveRange),
+          // Kept so training hours can be recomputed once response days load
+          _sessionsForHours: sessionsInActiveRange,
+        };
 
         globalAnalyticsCache.set(cacheKey, {
           analyticsData: computedStats,
@@ -816,7 +824,7 @@ const OverviewTab = ({
         totalSessions: sessionsInThisRange.length,
         totalResponses: compiledStats.totalResponses || 0,
         totalRatingsCount: Object.values(compiledStats.ratingDistribution || {}).reduce((a, b) => a + b, 0),
-        totalHours: (Number(sessionsInThisRange.reduce((sum, s) => sum + (Number(s.sessionDuration) || 60), 0)) || 0) / 60,
+        totalHours: sumTrainingHours(sessionsInThisRange, responseDays),
         avgRating: (compiledStats.avgRating || 0).toFixed(2),
         ratingDistribution: compiledStats.ratingDistribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
         categoryAverages,
@@ -830,7 +838,9 @@ const OverviewTab = ({
     } else if (analyticsData) {
       // Fallback: If we have filtered sessions but no filtered responses (e.g. legacy data),
       // use the pre-aggregated stats derived from sessions in fetchDashboardData
-      result = analyticsData;
+      result = analyticsData._sessionsForHours
+        ? { ...analyticsData, totalHours: sumTrainingHours(analyticsData._sessionsForHours, responseDays) }
+        : analyticsData;
     } else if (fetchedFilteredSessions.length > 0) {
       result = aggregateStatsFromSessions(fetchedFilteredSessions);
     } else {
@@ -848,7 +858,7 @@ const OverviewTab = ({
     }
 
     return result;
-  }, [analyticsData, sessions, isDefaultView, filters, filteredResponses, fetchedFilteredSessions]);
+  }, [analyticsData, sessions, isDefaultView, filters, filteredResponses, fetchedFilteredSessions, responseDays]);
 
   // College performance data for bar chart
   const allCollegesPerformance = useMemo(() => {

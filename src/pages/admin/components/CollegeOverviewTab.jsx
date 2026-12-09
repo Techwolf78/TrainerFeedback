@@ -70,6 +70,8 @@ import {
 } from "@/components/ui/popover";
 import { getAcademicConfig } from "@/services/superadmin/academicService";
 import { getResponseTrendData, getResponses, compileSessionStatsFromResponses, processQualitativeComments, isValidTopicOrInterest } from "@/services/superadmin/responseService";
+import { getSessionTrainingHours, sumTrainingHours } from "@/lib/trainingHours";
+import useSessionResponseDays from "@/hooks/useSessionResponseDays";
 import { useAdminData } from "@/contexts/AdminDataContext";
 
 // Helper function to get a color from red (0) to yellow (2.5) to green (5)
@@ -332,6 +334,9 @@ const CollegeOverviewTab = () => {
     });
   }, [sessions, filters]);
 
+  // Distinct response days per session (training hours fallback for unset/low durations)
+  const responseDays = useSessionResponseDays(filteredSessions, filteredResponses);
+
   // Aggregate stats from filtered sessions
   const aggregatedStats = useMemo(() => {
     if (filteredSessions.length === 0) {
@@ -393,7 +398,7 @@ const CollegeOverviewTab = () => {
         totalSessions: filteredSessions.length,
         totalResponses: compiledStats.totalResponses || 0,
         totalRatingsCount: Object.values(compiledStats.ratingDistribution || {}).reduce((a, b) => a + b, 0),
-        totalHours: (Number(filteredSessions.reduce((sum, s) => sum + (Number(s.sessionDuration) || 60), 0)) || 0) / 60,
+        totalHours: sumTrainingHours(filteredSessions, responseDays),
         avgRating: (compiledStats.avgRating || 0).toFixed(2),
         ratingDistribution: compiledStats.ratingDistribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
         categoryAverages,
@@ -419,7 +424,7 @@ const CollegeOverviewTab = () => {
         totalSessions: filteredSessions.length,
         totalResponses: 0,
         totalRatingsCount: 0,
-        totalHours: (Number(filteredSessions.reduce((sum, s) => sum + (Number(s.sessionDuration) || 60), 0)) || 0) / 60,
+        totalHours: sumTrainingHours(filteredSessions, responseDays),
         avgRating: "0.00",
         ratingDistribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
         categoryAverages: {},
@@ -471,7 +476,7 @@ const CollegeOverviewTab = () => {
 
       const sessionCount = statsToUse.totalResponses || 0;
       stats.totalResponses += sessionCount;
-      stats.totalHours += (Number(session.sessionDuration) || 60) / 60;
+      stats.totalHours += getSessionTrainingHours(session, responseDays);
 
       // Use rating distribution if present
       if (statsToUse.ratingDistribution) {
@@ -536,7 +541,7 @@ const CollegeOverviewTab = () => {
       qualitative: { high: [], low: [], future: [] },
       topicsLearned,
     };
-  }, [filteredSessions, filteredResponses, filters.dateRange, filters.trainerId, filters.batch, filters.department]);
+  }, [filteredSessions, filteredResponses, filters.dateRange, filters.trainerId, filters.batch, filters.department, responseDays]);
 
   // Load and filter responses by submission date
   useEffect(() => {

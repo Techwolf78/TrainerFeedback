@@ -237,3 +237,22 @@
   -ms-overflow-style: none !important;
   scrollbar-width: none !important;
 }
+/* Thin, short primary-colored scrollbar (used by sentiment cards) */
+.primary-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--primary) / 0.6) transparent;
+}
+.primary-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+.primary-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 24px;
+}
+.primary-scrollbar::-webkit-scrollbar-thumb {
+  background-color: hsl(var(--primary) / 0.6);
+  border-radius: 9999px;
+}
+.primary-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: hsl(var(--primary));
+}

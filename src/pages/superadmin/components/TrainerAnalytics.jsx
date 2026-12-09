@@ -60,6 +60,8 @@ import {
 } from "recharts";
 import { getSessionsByTrainer, getAllSessions } from "@/services/superadmin/sessionService";
 import { getResponseTrendData } from "@/services/superadmin/responseService";
+import { getSessionTrainingHours } from "@/lib/trainingHours";
+import useSessionResponseDays from "@/hooks/useSessionResponseDays";
 import { resolveTrainerStatsFromSession } from "@/services/superadmin/trainerService";
 import { useSuperAdminData } from "@/contexts/SuperAdminDataContext";
 
@@ -422,6 +424,9 @@ const TrainerAnalytics = ({
     });
   }, [sessions, filters]);
 
+  // Distinct response days per session (training hours fallback for unset/low durations)
+  const responseDays = useSessionResponseDays(filteredSessions);
+
   // Unique Colleges Reached
   const uniqueCollegesCount = useMemo(() => {
     const collegesSet = new Set();
@@ -488,7 +493,7 @@ const TrainerAnalytics = ({
         0;
 
       stats.totalResponses += responses;
-      stats.totalHours += (Number(session.sessionDuration) || 60) / 60;
+      stats.totalHours += getSessionTrainingHours(session, responseDays);
 
       // Fast capped comments extraction
       if (statsToUse.topComments && Array.isArray(statsToUse.topComments)) {
@@ -651,7 +656,7 @@ const TrainerAnalytics = ({
         future: uniqueFuture,
       },
     };
-  }, [filteredSessions, currentTrainer, filters]);
+  }, [filteredSessions, currentTrainer, filters, responseDays]);
 
   // Rating Distribution chart data
   const ratingDistributionData = useMemo(() => {
