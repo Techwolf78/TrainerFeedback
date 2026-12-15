@@ -147,8 +147,20 @@ export const SuperAdminDataProvider = ({ children }) => {
 
       setLoading((prev) => ({ ...prev, trainers: true }));
       try {
-        const result = await getAllTrainers(1000, null, true); // Get ALL including deleted
-        const data = result.trainers || [];
+        let allTrainers = [];
+        let lastDoc = null;
+        let hasMore = true;
+        let pageCount = 0;
+
+        while (hasMore && pageCount < 20) {
+          const result = await getAllTrainers(1000, lastDoc, true); // Get ALL including deleted
+          allTrainers = allTrainers.concat(result.trainers || []);
+          lastDoc = result.lastDoc;
+          hasMore = Boolean(result.hasMore && lastDoc);
+          pageCount += 1;
+        }
+
+        const data = allTrainers;
         setTrainers(data);
         setLoaded((prev) => ({ ...prev, trainers: true }));
         return data;
