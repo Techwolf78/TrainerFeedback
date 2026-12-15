@@ -1,4 +1,5 @@
 import { db } from "../firebase";
+import { logAuditEvent, computeAuditDiff } from "../auditService";
 import {
   collection,
   setDoc,
@@ -194,9 +195,23 @@ export const subscribeToCollegeSessions = (collegeId, callback) => {
 export const updateSession = async (id, updates) => {
   try {
     const docRef = doc(db, COLLECTION_NAME, id);
+    const beforeSnap = await getDoc(docRef);
+    const beforeData = beforeSnap.exists() ? beforeSnap.data() : {};
+
     await updateDoc(docRef, {
       ...updates,
       updatedAt: serverTimestamp(),
+    });
+
+    const changes = computeAuditDiff(beforeData, updates);
+    logAuditEvent({
+      action: "SESSION_UPDATE",
+      target: {
+        type: "session",
+        id,
+        label: updates.topic || beforeData.topic || id,
+      },
+      changes,
     });
     return { id, ...updates };
   } catch (error) {
@@ -213,6 +228,10 @@ export const deleteSession = async (id) => {
       archived: true,
       updatedAt: serverTimestamp(),
     });
+    logAuditEvent({
+      action: "SESSION_DELETE",
+      target: { type: "session", id, label: id },
+    });
     return true;
   } catch (error) {
     console.error("Error archiving session:", error);
@@ -227,6 +246,10 @@ export const restoreSession = async (id) => {
     await updateDoc(docRef, {
       archived: false,
       updatedAt: serverTimestamp(),
+    });
+    logAuditEvent({
+      action: "SESSION_RESTORE",
+      target: { type: "session", id, label: id },
     });
     return true;
   } catch (error) {

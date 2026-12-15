@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 import { createUserWithoutLoggingIn } from "../authService";
 import { sendTrainerOnboardingEmail } from "../emailJsService";
+import { logAuditEvent, computeAuditDiff } from "../auditService";
 
 const COLLECTION_NAME = "trainers";
 const COUNTER_COLLECTION = "counters";
@@ -231,6 +232,12 @@ export const addTrainer = async (
       }
     }
 
+    logAuditEvent({
+      action: "TRAINER_CREATE",
+      target: { type: "trainer", id: uid, label: normalizedTrainerId || name.trim() },
+      changes: { after: { trainer_id: normalizedTrainerId, name: name.trim(), email: normalizedEmail } },
+    });
+
     // Return compatible object
     return {
       id: uid,
@@ -265,9 +272,23 @@ export const updateTrainer = async (id, updates) => {
     }
 
     const docRef = doc(db, COLLECTION_NAME, id);
+    const beforeSnap = await getDoc(docRef);
+    const beforeData = beforeSnap.exists() ? beforeSnap.data() : {};
+
     await updateDoc(docRef, {
       ...sanitizedUpdates,
       updatedAt: serverTimestamp(),
+    });
+
+    const changes = computeAuditDiff(beforeData, sanitizedUpdates);
+    logAuditEvent({
+      action: sanitizedUpdates.isDeleted === false && beforeData.isDeleted ? "TRAINER_RESTORE" : "TRAINER_UPDATE",
+      target: {
+        type: "trainer",
+        id,
+        label: sanitizedUpdates.trainer_id || beforeData.trainer_id || beforeData.name || id,
+      },
+      changes,
     });
     return { id, ...sanitizedUpdates };
   } catch (error) {

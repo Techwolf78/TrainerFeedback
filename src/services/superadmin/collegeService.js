@@ -85,6 +85,11 @@ export const addCollege = async ({ name, code, logoUrl = '' }) => {
       createdAt: serverTimestamp()
     });
 
+    logAuditEvent({
+      action: 'COLLEGE_CREATE',
+      target: { type: 'college', id: docRef.id, label: normalizedCode || name },
+      changes: { after: { name, code: normalizedCode } },
+    });
     return { id: docRef.id, name, code: normalizedCode, logoUrl };
   } catch (error) {
     console.error('Error adding college:', error);

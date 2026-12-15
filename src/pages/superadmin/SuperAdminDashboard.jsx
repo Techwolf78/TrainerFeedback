@@ -34,6 +34,7 @@ import {
   ChevronDown,
   Pencil,
   Database,
+  ShieldAlert,
   Settings,
   Calendar,
   AlertTriangle,
@@ -52,6 +53,7 @@ import TemplatesTab from "./components/TemplatesTab";
 import ProjectCodesTab from "./components/ProjectCodesTab";
 import TicketsTab from "./components/TicketsTab";
 import DatabaseMonitorTab from "./components/DatabaseMonitorTab";
+import AuditLogsTab from "./components/AuditLogsTab";
 import SettingsTab from "./components/SettingsTab";
 import WeeklyAnalyticsTab from "./components/WeeklyAnalyticsTab";
 import AlertsTab from "./components/AlertsTab";
@@ -168,6 +170,8 @@ const SuperAdminDashboardInner = () => {
         return "tickets";
       case "database":
         return "database";
+      case "audit-logs":
+        return "audit-logs";
       case "settings":
         return "settings";
       case "academic-config":
@@ -294,6 +298,8 @@ const SuperAdminDashboardInner = () => {
         return "Support Tickets";
       case "database":
         return "Database Monitor";
+      case "audit-logs":
+        return "Audit Logs";
       case "settings":
         return "System Settings";
       case "weekly-analytics":
@@ -365,6 +371,7 @@ const SuperAdminDashboardInner = () => {
             {!isSidebarCollapsed && <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest px-3 mb-2">Operations</p>}
             <NavItem id="config" label="Configuration" icon={RefreshCw} path="/super-admin/academic-config" />
             <NavItem id="database" label="Database Monitor" icon={Database} path="/super-admin/database" />
+            <NavItem id="audit-logs" label="Audit Logs" icon={ShieldAlert} path="/super-admin/audit-logs" />
             <NavItem id="tickets" label="Support" icon={Ticket} path="/super-admin/tickets" />
             <NavItem id="settings" label="Settings" icon={Settings} path="/super-admin/settings" />
           </div>
@@ -525,6 +532,7 @@ const SuperAdminDashboardInner = () => {
               {activeTab === "tickets" && <TicketsTab />}
 
               {activeTab === "database" && <DatabaseMonitorTab />}
+              {activeTab === "audit-logs" && <AuditLogsTab />}
 
               {activeTab === "settings" && <SettingsTab />}
 

@@ -192,6 +192,14 @@ service cloud.firestore {
       allow write: if isSuperAdmin();
     }
 
+    // ============ AUDIT LOGS COLLECTION ============
+    // Write-only for authenticated users; read-only for Super Admins; immutable
+    match /audit_logs/{logId} {
+      allow create: if request.auth != null;
+      allow read: if isSuperAdmin();
+      allow update, delete: if false;
+    }
+
     // ============ DENY ALL OTHER COLLECTIONS ============
     // Explicit deny-all for any collection not defined above
     // (Firestore denies by default, but this makes it explicit)

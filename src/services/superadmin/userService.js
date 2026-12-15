@@ -1,4 +1,5 @@
 import { db } from '../firebase';
+import { logAuditEvent } from '../auditService';
 import {
   collection,
   doc,
@@ -58,6 +59,11 @@ export const createSystemUser = async (userData, password) => {
       });
     }
 
+    logAuditEvent({
+      action: 'USER_CREATE',
+      target: { type: 'user', id: uid, label: email || name || uid },
+      changes: { after: { name, email, role } },
+    });
     return { uid, ...userData };
   } catch (error) {
     console.error('Error creating system user:', error);
@@ -75,6 +81,11 @@ export const updateSystemUser = async (uid, updates) => {
     await updateDoc(docRef, {
       ...updates,
       updatedAt: serverTimestamp()
+    });
+    logAuditEvent({
+      action: 'USER_UPDATE',
+      target: { type: 'user', id: uid, label: updates.email || updates.name || uid },
+      changes: { after: updates },
     });
     return { uid, ...updates };
   } catch (error) {
@@ -94,6 +105,10 @@ export const deleteSystemUser = async (uid) => {
     await updateDoc(docRef, {
       isDeleted: true,
       deletedAt: serverTimestamp(),
+    });
+    logAuditEvent({
+      action: 'USER_DELETE',
+      target: { type: 'user', id: uid, label: uid },
     });
     return true;
   } catch (error) {
